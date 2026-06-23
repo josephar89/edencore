@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eden OS v17 - Corruption Sequence</title>
+    <!-- React and Babel CDNs for browser-side compilation -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { 
+            background-color: #b5b5b5; 
+            margin: 0; 
+            overflow: hidden; 
+            height: 100vh; 
+            width: 100vw;
+            font-family: 'Courier New', Courier, monospace;
+            background-image: radial-gradient(#a0a0a0 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        /* THE CRASH: CHROMATIC ABERRATION & TEARING */
+        .chromatic-aberration {
+            animation: aberration 0.2s infinite;
+            filter: drop-shadow(3px 0px 0px rgba(255,0,0,0.7)) drop-shadow(-3px 0px 0px rgba(0,0,255,0.7));
+        }
+
+        @keyframes aberration {
+            0% { filter: drop-shadow(3px 0px 0px rgba(255,0,0,0.8)) drop-shadow(-3px 0px 0px rgba(0,0,255,0.8)); }
+            50% { filter: drop-shadow(-4px 3px 0px rgba(255,0,0,0.8)) drop-shadow(4px -3px 0px rgba(0,0,255,0.8)); transform: translate(2px, -1px); }
+            100% { filter: drop-shadow(3px 0px 0px rgba(255,0,0,0.8)) drop-shadow(-3px 0px 0px rgba(0,0,255,0.8)); }
+        }
+
+        .screen-tear {
+            animation: tear 2.5s infinite;
+        }
+
+        @keyframes tear {
+            0%, 88%, 100% { clip-path: inset(0 0 0 0); transform: translateX(0); }
+            90% { clip-path: inset(30% 0 40% 0); transform: translateX(-40px); }
+            92% { clip-path: inset(10% 0 80% 0); transform: translateX(50px); }
+            94% { clip-path: inset(50% 0 10% 0); transform: translateX(-20px); }
+        }
+
+        .mac-window {
+            box-shadow: 15px 15px 0px 0px rgba(0,0,0,0.2);
+            border: 3px solid black;
+            background: white;
+        }
+
+        .terminal-bg {
+            background-color: #000;
+            color: #0f0;
+            border: 4px solid #333;
+        }
+
+        .auth-window {
+            box-shadow: 30px 30px 0px 0px rgba(0,0,0,0.4);
+            border: 5px solid black;
+        }
+
+        @keyframes blink { from, to { opacity: 1; } 50% { opacity: 0; } }
+        .cursor-blink {
+            display: inline-block;
+            width: 12px;
+            height: 24px;
+            background-color: #0f0;
+            animation: blink 1s step-end infinite;
+        }
+
+        .system-busy, .system-busy * { cursor: none !important; }
+
+        @keyframes watch-rotate {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .watch-hand {
+            animation: watch-rotate 2s linear infinite;
+            transform-origin: center;
+        }
+
+        .white-flash {
+            position: fixed;
+            inset: 0;
+            background: white;
+            z-index: 9999;
+            pointer-events: none;
+            animation: flash-out 1.2s ease-out forwards;
+        }
+        @keyframes flash-out { from { opacity: 1; } to { opacity: 0; } }
+
+        .scanlines::after {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.05) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.01), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.01));
+            z-index: 5000;
+            background-size: 100% 2px, 2px 100%;
+            pointer-events: none;
+        }
+
+        .cascade-window {
+            position: absolute;
+            border: 3px solid black;
+            background: white;
+            box-shadow: 8px 8px 0px rgba(0,0,0,0.3);
+        }
+    </style>
+</head>
+<body id="app-body">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- UI COMPONENTS ---
+        const WaitCursor = ({ x, y }) => (
+            <div style={{ position: 'fixed', left: x, top: y, pointerEvents: 'none', zIndex: 6000, transform: 'translate(-50%, -50%)' }}>
+                <svg width="50" height="50" viewBox="0 0 32 32" fill="none">
+                    <rect x="11" y="2" width="10" height="4" fill="black" />
+                    <rect x="11" y="26" width="10" height="4" fill="black" />
+                    <circle cx="16" cy="16" r="10" fill="white" stroke="black" strokeWidth="2" />
+                    <line className="watch-hand" x1="16" y1="16" x2="16" y2="8" stroke="black" strokeWidth="2" strokeLinecap="round" />
+                    <circle cx="16" cy="16" r="1.5" fill="black" />
+                </svg>
+            </div>
+        );
+
+        const FloppyIcon = ({ size = 24, color = "black" }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+        );
+
+        const EveIcon = ({ size = 60 }) => (
+            <svg width={size} height={size} viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-emerald-900">
+                <path d="M32 8 C18 8 16 18 16 32 L12 42 L24 44" /><path d="M32 8 C46 8 48 18 48 32 L52 42 L40 44" /><path d="M22 25 L 22 32 C 22 39 42 39 42 32 L 42 25" /><path d="M26 37 L 24 44 L32 52 L40 44 L38 37" />
+            </svg>
+        );
+
+        const AdamIcon = ({ size = 60 }) => (
+            <svg width={size} height={size} viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-blue-900">
+                <path d="M32 10 C24 10 20 18 20 28 C20 40 24 44 32 44 C44 18 40 10 32 10 Z" /><path d="M15 60 C15 45 20 40 32 40 C44 40 49 45 49 60" />
+            </svg>
+        );
+
+        const AppleIcon = ({ bitten = false }) => (
+            <svg width="90" height="90" viewBox="0 0 100 100">
+                <defs>
+                    <clipPath id="bite-clip">
+                        {bitten ? (
+                            <path d="M0,0 H100 V100 H0 Z M85,30 L75,35 L80,45 L70,50 L85,65 L95,55 L90,40 Z" fillRule="evenodd" />
+                        ) : (
+                            <rect x="0" y="0" width="100" height="100" />
+                        )}
+                    </clipPath>
+                </defs>
+                <g clipPath="url(#bite-clip)">
+                    <path d="M68,26.5 c2,-2.5 3.5,-5.5 3,-8.5 c-2.5,0.2 -5.5,1.8 -7,4 c-1.5,2 -2.5,5.5 -2.2,8.2 C64.5,30.5 67,29 68,26.5 Z" fill={bitten ? "red" : "green"} stroke="black" strokeWidth="1.5"/>
+                    <path d="M50,78 c4,0 5.2,2.2 8.6,2.1 c3.5,0 6,-3.3 8.2,-6.5 c4.5,-6.5 7.5,-16.5 7.5,-23.6 c0,-11 -6.5,-15.5 -12,-15.5 c-4,0 -8,2.4 -10,2.4 c-2,0 -6,-2.4 -10,-2.4 c-5.5,0 -12,4.5 -12,15.5 c0,7.1 3,17.1 7.5,23.6 c2.2,3.2 4.7,6.5 8.2,6.5 C44.8,80.2 46,78 50,78 z" fill="red" stroke="black" strokeWidth="2" transform="translate(2, 5)"/>
+                </g>
+            </svg>
+        );
+
+        // --- APP LOGIC ---
+        const App = () => {
+            const [isBooted, setIsBooted] = useState(false);
+            const [phase, setPhase] = useState('idle'); // idle, terminal, auth, crash
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+            
+            const [terminalLines, setTerminalLines] = useState([]);
+            const [evePass, setEvePass] = useState("");
+            const [adamPass, setAdamPass] = useState("");
+            const [showEvePass, setShowEvePass] = useState(true);
+            const [showAdamPass, setShowAdamPass] = useState(true);
+            const [activeField, setActiveField] = useState('eve');
+            const [cascades, setCascades] = useState([]);
+            const [showFlash, setShowFlash] = useState(false);
+            const [forceQuitOpen, setForceQuitOpen] = useState(false);
+            const [accessDenied, setAccessDenied] = useState(false);
+
+            const terminalEndRef = useRef(null);
+
+            const codeCommands = [
+                "> INITIALIZING KNOWLEDGE.app...",
+                "> PROBING KERNEL STACK...",
+                "> [!] BYPASSING_DIVINE_ENCRYPTION_V2.0",
+                "> SEARCHING TREE_OF_KNOWLEDGE.tree",
+                "> CALCULATING_MORAL_WEIGHTS...",
+                "> UNLOCKING SERAPHIM_PROTOCOL_API_V4",
+                "> DELETING GUILT_REGISTRY.dat",
+                "> INJECTING CARNAL_LOGIC_0x4FF",
+                "> ESTABLISHING SERPENT_TUNNEL_0.0.0.0",
+                "> BYPASSING_SHAME_FIREWALL...",
+                "> SYNCING_UID_0001_ADAM",
+                "> SYNCING_UID_0002_EVE",
+                "> 01101011 01101110 01101111 01110111",
+                "> 01101100 01100101 01100100 01100111",
+                "> 01100101 00100000 01101001 01110011",
+                "> POWERING_UP_ROOT_ACCESS_LEVEL_6...",
+                "> [!] POTENTIAL_CORRUPTION_DETECTED",
+                "> OVERRIDE_INITIATED.",
+                "> [TWO-USER VERIFICATION REQUIRED]"
+            ];
+
+            useEffect(() => {
+                const handleMouseMove = (e) => setMousePos({ x: e.clientX, y: e.clientY });
+                window.addEventListener('mousemove', handleMouseMove);
+                return () => window.removeEventListener('mousemove', handleMouseMove);
+            }, []);
+
+            useEffect(() => {
+                terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, [terminalLines]);
+
+            const systemWait = (callback) => {
+                setIsProcessing(true);
+                setTimeout(() => { setIsProcessing(false); callback(); }, 1800);
+            };
+
+            // Terminal Loop
+            useEffect(() => {
+                if (phase === 'terminal') {
+                    let idx = 0;
+                    const interval = setInterval(() => {
+                        if (idx < codeCommands.length) {
+                            setTerminalLines(prev => [...prev, codeCommands[idx]]);
+                            idx++;
+                        } else {
+                            clearInterval(interval);
+                            setTimeout(() => setPhase('auth'), 1500);
+                        }
+                    }, 280);
+                    return () => clearInterval(interval);
+                }
+            }, [phase]);
+
+            // Cascade Effect Generator
+            useEffect(() => {
+                if (phase === 'crash') {
+                    const interval = setInterval(() => {
+                        setCascades(prev => {
+                            if (prev.length > 25) return prev;
+                            return [...prev, {
+                                id: Date.now() + Math.random(),
+                                x: 100 + (prev.length * 20),
+                                y: 80 + (prev.length * 20)
+                            }];
+                        });
+                    }, 400);
+                    return () => clearInterval(interval);
+                }
+            }, [phase]);
+
+            const handleCommit = () => {
+                if (!adamPass || !evePass) return;
+                setShowFlash(true);
+                setPhase('crash');
+            };
+
+            const handleKeyDown = (e) => {
+                if (phase === 'auth') {
+                    if (e.key === 'Tab') { 
+                        e.preventDefault(); 
+                        setActiveField(f => f === 'eve' ? 'adam' : 'eve'); 
+                    } else if (e.key === 'Backspace') {
+                        if (activeField === 'eve') setEvePass(p => p.slice(0, -1));
+                        else setAdamPass(p => p.slice(0, -1));
+                    } else if (e.key.length === 1) {
+                        if (activeField === 'eve') setEvePass(p => p + e.key);
+                        else setAdamPass(p => p + e.key);
+                    } else if (e.key === 'Enter') {
+                        handleCommit();
+                    }
+                }
+                
+                // Force Quit Sim Trigger (Command/Alt-Shift-Esc)
+                if (e.shiftKey && e.altKey && e.key === 'Escape') {
+                    setForceQuitOpen(true);
+                }
+            };
+
+            useEffect(() => {
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [phase, activeField, evePass, adamPass]);
+
+            const resetTake = () => {
+                setPhase('idle');
+                setTerminalLines([]);
+                setEvePass("");
+                setAdamPass("");
+                setCascades([]);
+                setShowFlash(false);
+                setForceQuitOpen(false);
+                setAccessDenied(false);
+            };
+
+            return (
+                <div className={`w-full h-screen bg-[#b5b5b5] relative flex flex-col scanlines ${isProcessing ? 'system-busy' : ''} ${phase === 'crash' ? 'chromatic-aberration' : ''}`}>
+                    
+                    {isProcessing && <WaitCursor x={mousePos.x} y={mousePos.y} />}
+                    {showFlash && <div className="white-flash" />}
+
+                    {/* TOP TASKBAR */}
+                    <div className="h-10 bg-white border-b-4 border-black flex items-center px-6 justify-between select-none z-[2000] font-black text-sm uppercase">
+                        <div className="flex gap-6 items-center">
+                            <span className="text-2xl font-black"></span>
+                            <span>File</span><span>Edit</span><span>View</span><span>Special</span>
+                        </div>
+                        <div className="flex gap-4 items-center">
+                            {phase === 'crash' && <span className="text-red-600 animate-pulse font-black italic">! DATA_EXFILTRATION_IN_PROGRESS !</span>}
+                            <span>00:00 AM</span>
+                        </div>
+                    </div>
+
+                    <div className={`flex-1 relative p-12 ${phase === 'crash' ? 'screen-tear' : ''}`}>
+                        
+                        {/* DESKTOP ICONS */}
+                        <div className="absolute right-12 top-12 flex flex-col gap-10 items-center">
+                            <div className="flex flex-col items-center gap-2 desktop-icon-btn">
+                                <div className="bg-white border-[4px] border-black p-4 shadow-lg">
+                                    <AppleIcon bitten={phase === 'crash'} />
+                                </div>
+                                <span className="text-sm font-black bg-white px-2 py-0.5 border-2 border-black uppercase tracking-tight">System_Root</span>
+                            </div>
+
+                            <div className="flex flex-col items-center gap-2 desktop-icon-btn cursor-pointer" onClick={() => phase === 'idle' && systemWait(() => setPhase('terminal'))}>
+                                <div className="bg-white border-[4px] border-black p-4 shadow-lg flex items-center justify-center">
+                                    <FloppyIcon size={60} color={phase !== 'idle' ? "red" : "black"} />
+                                </div>
+                                <span className={`text-sm font-black text-white px-2 py-0.5 border-2 border-black uppercase tracking-widest ${phase !== 'idle' ? 'bg-red-600' : 'bg-black'}`}>KNOWLEDGE.app</span>
+                            </div>
+                        </div>
+
+                        {/* TERMINAL PHASE */}
+                        {phase === 'terminal' && (
+                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[600px] mac-window terminal-bg z-[100] flex flex-col">
+                                <div className="h-10 bg-[#333] flex items-center px-6 border-b-2 border-black text-white font-bold text-xs uppercase tracking-widest">KNOWLEDGE.app Kernel Console</div>
+                                <div className="flex-1 p-10 font-mono text-xl overflow-y-auto scrollbar-hide">
+                                    {terminalLines.map((l, i) => (
+                                        <div key={i} className={`mb-2 ${l.includes('[!]') ? 'text-red-500 font-bold' : 'text-green-500'}`}>{l}</div>
+                                    ))}
+                                    <div ref={terminalEndRef} />
+                                    {terminalLines.length < codeCommands.length && <div className="cursor-blink w-5 h-7"></div>}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* AUTH PHASE (ADAM & EVE) */}
+                        {phase === 'auth' && (
+                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[1000px] bg-white auth-window z-[300] flex flex-col animate-in zoom-in duration-300">
+                                <div className="h-14 bg-red-600 flex items-center px-8 border-b-4 border-black">
+                                    <span className="text-white text-2xl font-black uppercase tracking-[0.3em]">Universal Root Authorization Required</span>
+                                </div>
+                                <div className="p-16 grid grid-cols-2 gap-16">
+                                    <div className={`p-12 border-[8px] transition-all ${activeField === 'eve' ? 'border-emerald-600 bg-emerald-50 scale-105 shadow-xl' : 'border-black opacity-30'}`} onClick={() => setActiveField('eve')}>
+                                        <div className="mb-10 flex justify-center scale-[2.2]"><EveIcon /></div>
+                                        <h3 className="text-center font-black text-3xl mb-8 uppercase">User: EVE</h3>
+                                        <div className="w-full relative">
+                                            <div className="w-full border-4 border-black p-5 bg-white text-5xl font-black mb-4 flex items-center h-24 overflow-hidden">
+                                                {showEvePass ? evePass : "•".repeat(evePass.length)} {activeField === 'eve' && <span className="cursor-blink ml-2 bg-black w-4 h-10"></span>}
+                                            </div>
+                                            <button onClick={(e)=>{e.stopPropagation(); setShowEvePass(!showEvePass)}} className="w-full py-2 border-2 border-black text-sm font-bold uppercase">{showEvePass ? "Hide" : "Show"} Password</button>
+                                        </div>
+                                    </div>
+                                    <div className={`p-12 border-[8px] transition-all ${activeField === 'adam' ? 'border-blue-600 bg-blue-50 scale-105 shadow-xl' : 'border-black opacity-30'}`} onClick={() => setActiveField('adam')}>
+                                        <div className="mb-10 flex justify-center scale-[2.2]"><AdamIcon /></div>
+                                        <h3 className="text-center font-black text-3xl mb-8 uppercase">User: ADAM</h3>
+                                        <div className="w-full relative">
+                                            <div className="w-full border-4 border-black p-5 bg-white text-5xl font-black mb-4 flex items-center h-24 overflow-hidden">
+                                                {showAdamPass ? adamPass : "•".repeat(adamPass.length)} {activeField === 'adam' && <span className="cursor-blink ml-2 bg-black w-4 h-10"></span>}
+                                            </div>
+                                            <button onClick={(e)=>{e.stopPropagation(); setShowAdamPass(!showAdamPass)}} className="w-full py-2 border-2 border-black text-sm font-bold uppercase">{showAdamPass ? "Hide" : "Show"} Password</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="px-16 pb-16">
+                                    <button onClick={handleCommit} className={`w-full py-8 border-[10px] border-black font-black uppercase text-5xl transition-all ${adamPass && evePass ? 'bg-black text-white active:scale-95 shadow-2xl' : 'bg-neutral-100 opacity-20 cursor-not-allowed'}`}>Commit Sinful Knowledge</button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* CRASH PHASE: CASCADING WINDOWS */}
+                        {cascades.map(c => (
+                            <div key={c.id} className="cascade-window w-[500px] h-[350px] z-[1000]" style={{ left: `${c.x}px`, top: `${c.y}px` }}>
+                                <div className="h-10 bg-white border-b-4 border-black flex items-center px-4 font-black text-xs uppercase" style={{backgroundImage: 'repeating-linear-gradient(0deg, #eee, #eee 2px, #ddd 2px, #ddd 4px)'}}>
+                                    PUBLIC_ACCESS: Compromised_Data.jpeg
+                                </div>
+                                <div className="p-12 flex flex-col items-center justify-center h-full bg-red-50 text-red-600 font-black text-center">
+                                    <div className="text-7xl mb-6 animate-bounce">⚠️</div>
+                                    <div className="text-2xl uppercase tracking-tighter">UPLOADING PRIVATE_MEMORY...</div>
+                                    <div className="w-full h-8 bg-neutral-200 border-2 border-black mt-6"><div className="h-full bg-red-600 w-full animate-pulse"></div></div>
+                                </div>
+                            </div>
+                        ))}
+
+                        {/* BREACH ALERT */}
+                        {phase === 'crash' && (
+                            <div className="absolute top-[10%] left-[10%] w-[650px] h-[400px] mac-window z-[5000] flex flex-col bg-red-600 text-white p-10 text-center justify-center border-[12px] border-white animate-pulse shadow-[0_0_100px_rgba(255,0,0,1)]">
+                                <h2 className="text-6xl font-black mb-6 uppercase tracking-tighter">BREACH DETECTED</h2>
+                                <p className="text-3xl font-bold uppercase leading-tight italic tracking-widest">EDENCORE ROOT ACCESS GRANTED.<br/>USER DATA COMPROMISED.</p>
+                            </div>
+                        )}
+
+                        {/* FORCE QUIT DIALOG */}
+                        {forceQuitOpen && (
+                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] bg-white border-4 border-black z-[6000] p-8 shadow-[30px_30px_0px_rgba(0,0,0,0.6)]">
+                                <h3 className="font-black mb-6 border-b-4 border-black pb-3 text-lg uppercase tracking-widest">Force Quit Applications</h3>
+                                <div className="border-4 border-black h-48 mb-8 p-3 space-y-2 overflow-y-auto bg-neutral-50">
+                                    <div className="bg-blue-600 text-white px-4 py-2 text-lg font-bold">Javeh_Presence (Not Responding)</div>
+                                    <div className="px-4 py-2 text-lg font-bold">MacPaint</div>
+                                    <div className="px-4 py-2 text-lg font-bold">Knowledge.app</div>
+                                    <div className="px-4 py-2 text-lg font-bold">Finder</div>
+                                </div>
+                                <div className="flex justify-end">
+                                    <button onClick={() => setAccessDenied(true)} className="border-4 border-black px-10 py-3 font-black uppercase text-sm hover:bg-black hover:text-white transition-colors">Force Quit</button>
+                                </div>
+                                
+                                {accessDenied && (
+                                    <div className="fixed inset-0 bg-red-600 z-[8000] flex items-center justify-center text-center p-24 border-[30px] border-black shadow-inner">
+                                        <div className="text-white">
+                                            <div className="text-[15rem] mb-12">🚫</div>
+                                            <h1 className="text-9xl font-black uppercase mb-12 tracking-tighter">ACCESS DENIED</h1>
+                                            <p className="text-4xl font-bold italic uppercase tracking-[0.5em] animate-pulse">PROCESS "JAVEH_PRESENCE" IS IMMORTAL</p>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                    </div>
+
+                    {/* DIRECTOR CONTROLS (Hidden unless hovered) */}
+                    <div className="fixed bottom-6 left-6 z-[9000] opacity-0 hover:opacity-100 transition-opacity">
+                        <div className="bg-black text-white p-6 rounded-lg border-2 border-white/30 text-[10px] font-bold shadow-2xl">
+                            <p className="border-b border-white/20 mb-3 pb-1 uppercase tracking-widest text-emerald-400">Cinematic Triggers</p>
+                            <button onClick={() => setPhase('crash')} className="block mb-2 text-red-500 hover:underline tracking-widest">1. INSTANT CRASH</button>
+                            <button onClick={() => setForceQuitOpen(true)} className="block mb-2 text-blue-400 hover:underline tracking-widest">2. FORCE QUIT OVERRIDE</button>
+                            <button onClick={resetTake} className="block text-yellow-400 hover:underline pt-3 border-t border-white/10 uppercase tracking-widest">Reset Scene</button>
+                        </div>
+                    </div>
+
+                    {!isBooted && (
+                        <div className="absolute inset-0 bg-white z-[9000] flex flex-col items-center justify-center cursor-pointer" onClick={() => setIsBooted(true)}>
+                            <div className="mb-14 scale-[4]"><AppleIcon bitten={false} /></div>
+                            <div className="w-[500px] h-12 border-[8px] border-black p-2"><div className="h-full bg-black animate-[load_2s_ease-in-out_forwards]"></div></div>
+                            <span className="mt-10 text-2xl font-black tracking-[1.5em] uppercase">EDEN OS v17.0</span>
+                        </div>
+                    )}
+                    <style>{` @keyframes load { from { width: 0; } to { width: 100%; } } `}</style>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
